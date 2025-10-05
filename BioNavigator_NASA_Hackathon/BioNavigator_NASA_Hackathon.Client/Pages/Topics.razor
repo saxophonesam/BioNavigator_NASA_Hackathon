@@ -1,0 +1,154 @@
+﻿@page "/topics"
+@rendermode InteractiveWebAssembly
+@using BioNavigator_NASA_Hackathon.Client.Layout
+@using System.Net.Http.Json
+@using System.Text.Json.Serialization
+@inject HttpClient Http
+@inject IJSRuntime JS
+@inject NavigationManager Navigation
+@layout LandingLayout
+
+<div class="page-fade">
+
+<div class="topics-wrapper">
+    <!-- Logo -->
+    <div class="logo-container">
+        <a href="https://www.spaceappschallenge.org/2025/find-a-team/mrduck/?tab=details"
+           target="_blank" rel="noopener noreferrer" class="logo-link">🧬</a>
+    </div>
+
+    <!-- Title -->
+    <h3 class="topic-title">Recommended topics for @selectedRole</h3>
+    <!-- CheckBox & Button wrapper -->
+    @if (isLoading)
+    {
+        <p>Loading topics...</p>
+    }
+    else if (topMeSH.Count == 0)
+    {
+        <p>No topics found for <strong>@selectedRole</strong>.</p>
+    }
+    else
+    {
+        <!-- Two-column grid for checkboxes -->
+        <div class="checkbox-grid">
+            @foreach (var term in topMeSH)
+            {
+                <div class="checkbox-item">
+                    <input type="checkbox" @bind="term.Selected" />
+                    <label>@term.Name</label>
+                </div>
+            }
+        </div>
+
+        /***** Debug *****/
+        @if (showDebug && topMeSH.Any(t => t.Selected))
+        {
+            <div class="selected-preview">
+                <p><strong>You have selected the following MeSH topics:</strong></p>
+                <ul>
+                    @foreach (var item in topMeSH.Where(t => t.Selected))
+                    {
+                        <li>@item.Name</li>
+                    }
+                </ul>
+            </div>
+        }
+        /****************/
+
+        <button type="button" class="submit-button" @onclick="SubmitTopics">
+            Submit Selected Topics
+        </button>
+    }
+</div>
+
+</div>
+
+@code {
+    private bool showDebug = false; // set to true if you want to enable the debug UI
+    private string selectedRole = "";
+    private List<MeSHTerm> topMeSH = new();
+    private bool isLoading = true;
+
+    // UI model for a MeSH term with a selection state
+    public class MeSHTerm
+    {
+        public string Name { get; set; } = "";
+        public bool Selected { get; set; } = false;
+    }
+
+    // JSON mapping model; keys match the JSON file exactly via JsonPropertyName
+    public class RoleMapping
+    {
+        public string Profession { get; set; } = "";
+
+        [JsonPropertyName("Top 10 Frequent MeSH Terms")]
+        public string Top10 { get; set; } = "";
+
+        [JsonPropertyName("All Related MeSH Terms")]
+        public string AllRelated { get; set; } = "";
+    }
+
+    // Read from localStorage and JSON after hydration to ensure JS interop is available
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+
+        try
+        {
+            selectedRole = await JS.InvokeAsync<string>("localStorage.getItem", "selectedRole");
+            await JS.InvokeVoidAsync("console.log", $"[Topics] selectedRole = '{selectedRole}'");
+
+            if (string.IsNullOrWhiteSpace(selectedRole))
+            {
+                Navigation.NavigateTo("/roles");
+                return;
+            }
+
+            // Load the mapping JSON from wwwroot/data/...
+            var mappings = await Http.GetFromJsonAsync<List<RoleMapping>>("data/Profession_MeSH_Mapping.json");
+            await JS.InvokeVoidAsync("console.log", $"[Topics] mappings count = {mappings?.Count ?? 0}");
+
+            var match = mappings?.FirstOrDefault(m => m.Profession == selectedRole);
+            if (match is null)
+            {
+                await JS.InvokeVoidAsync("console.warn", $"[Topics] No mapping for role '{selectedRole}'");
+            }
+            else
+            {
+                // Prefer Top10; fallback to AllRelated
+                var raw = string.IsNullOrWhiteSpace(match.Top10) ? match.AllRelated : match.Top10;
+                await JS.InvokeVoidAsync("console.log", $"[Topics] raw terms = '{raw}'");
+
+                if (!string.IsNullOrWhiteSpace(raw))
+                {
+                    topMeSH = raw
+                        .Split(',', StringSplitOptions.RemoveEmptyEntries)
+                        .Select(t => new MeSHTerm { Name = t.Trim() })
+                        .ToList();
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            await JS.InvokeVoidAsync("console.error", $"[Topics] Error: {ex.Message}");
+        }
+        finally
+        {
+            isLoading = false;
+            StateHasChanged(); // trigger UI update
+        }
+    }
+
+    // Save selected topics and navigate to results page
+    private async Task SubmitTopics()
+    {
+        var selectedTopics = topMeSH
+            .Where(t => t.Selected)
+            .Select(t => t.Name)
+            .ToList();
+
+        await JS.InvokeVoidAsync("localStorage.setItem", "selectedTopics", string.Join(",", selectedTopics));
+        Navigation.NavigateTo("/library");
+    }
+}

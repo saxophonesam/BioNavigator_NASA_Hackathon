@@ -1,0 +1,149 @@
+﻿@page "/AI_ChatBot"
+
+@using BioNavigator_NASA_Hackathon.Model;
+@using Markdig
+@using System.Text.Json
+
+@rendermode InteractiveWebAssembly
+
+@inject IJSRuntime JS
+
+@implements IAsyncDisposable
+
+<PageTitle>AI_ChatBot</PageTitle>
+
+<h3>🧬 Bio AI Chat Assistant</h3>
+
+<!-- Main chat container -->
+<div id="chatbox" class="chat-container" @ref="chatBoxRef">
+    @foreach (var message in chatMessages)
+    {
+        <div class="chat-message @(message.IsUserMessage ? "user-message" : "bot-message")">
+            @(new MarkupString(Markdown.ToHtml(message.Text)))
+        </div>
+    }
+
+    <!-- Invisible anchor used for smooth scrolling -->
+    <div data-scroll-anchor></div>
+</div>
+
+<!-- User input section -->
+<div class="message-input">
+    <input disabled="@isStreaming"
+           type="text"
+           @bind="userInput"
+           @bind:event="oninput"
+           placeholder="Type your message..."
+           @onkeydown="HandleKeyUp" />
+
+    <button @onclick="SendMessage"
+            disabled="@isStreaming"
+            class="send-button">
+        @buttonText
+    </button>
+
+</div>
+
+@code {
+    private string buttonText = "Send"; // Button label
+    private bool isStreaming = false;   // Flag while AI is responding
+    private string userInput = string.Empty; // Input from user
+    private List<ChatMessage> chatMessages = new(); // All messages
+    private ElementReference chatBoxRef; // Scroll target
+
+    private DotNetObjectReference<AI_ChatBot>? _dotNetRef;
+
+    // === Called when user clicks Send or presses Enter ===
+    private async Task SendMessage()
+    {
+        if (string.IsNullOrWhiteSpace(userInput) || isStreaming) return;
+
+        var prompt = userInput;
+        userInput = string.Empty;
+        isStreaming = true;
+
+        chatMessages.Add(new ChatMessage(prompt, true));
+        chatMessages.Add(new ChatMessage("", false)); // AI placeholder
+        StateHasChanged();
+
+        // Create .NET reference and call JS to stream
+        _dotNetRef = DotNetObjectReference.Create(this);
+        await JS.InvokeVoidAsync("chatStreaming.streamText", "/api/chat", _dotNetRef, prompt);
+    }
+
+    // === Called from JS: receives each streamed chunk ===
+    [JSInvokable]
+    public Task ReceiveChunk(string chunk)
+    {
+        if (!string.IsNullOrWhiteSpace(chunk))
+        {
+            chatMessages[^1].Text += chunk.Replace("\n", "<br>").Replace("\t", "<tab>");
+            StateHasChanged();
+            ScheduleScroll();
+        }
+        return Task.CompletedTask;
+    }
+
+    // === Called from JS: streaming finished ===
+    [JSInvokable]
+    public async Task StreamingFinished()
+    {
+        isStreaming = false;
+        StateHasChanged();
+        await ScrollToBottomAsync();
+    }
+
+    [JSInvokable("ReceiveFinal")]
+    public async Task ReceiveFinal(string fullText)
+    {
+        isStreaming = false;
+
+        // Replace the last message with final response (if needed)
+        if (!string.IsNullOrWhiteSpace(fullText))
+        {
+            chatMessages[^1].Text = fullText.Replace("\n", "<br>").Replace("\t", "<tab>");
+        }
+
+        StateHasChanged();
+        await ScrollToBottomAsync();
+    }
+
+    // === Handle "Enter" key press ===
+    private async Task HandleKeyUp(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter")
+        {
+            await SendMessage();
+        }
+    }
+
+    // === Smooth scroll to bottom ===
+    private async Task ScrollToBottomAsync()
+    {
+        await Task.Delay(50); // Allow DOM to render
+        await JS.InvokeVoidAsync("scrollToBottomSmooth", chatBoxRef);
+    }
+
+    private bool _scrollScheduled = false;
+
+    private void ScheduleScroll()
+    {
+        if (_scrollScheduled) return; // already scheduled
+        _scrollScheduled = true;
+
+        // Background task, not blocking render or streaming
+        _ = Task.Run(async () =>
+        {
+            await Task.Delay(5); // throttle delay
+            await InvokeAsync(ScrollToBottomAsync); // UI-safe scroll
+            _scrollScheduled = false;
+        });
+    }
+
+    public ValueTask DisposeAsync()
+    {
+        _dotNetRef?.Dispose();
+        return ValueTask.CompletedTask;
+    }
+
+}

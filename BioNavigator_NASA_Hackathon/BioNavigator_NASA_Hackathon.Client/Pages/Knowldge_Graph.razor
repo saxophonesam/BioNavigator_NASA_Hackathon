@@ -1,0 +1,283 @@
+﻿@page "/knowldge_graph"
+@rendermode InteractiveWebAssembly
+@inject HttpClient Http
+@inject IJSRuntime JS
+@using System.Text.Json
+@using System.Text.RegularExpressions
+@using System.Text.Json.Serialization
+@using Microsoft.AspNetCore.Components.Web
+
+<h3 class="library-title">Search Results</h3>
+
+@if (isLoading)
+{
+    <p>Loading articles...</p>
+}
+else
+{
+    <div class="search-sort-wrapper">
+        <div class="search-bar">
+            <input @bind="searchInput"
+                   @bind:event="oninput"
+                   @onkeypress="HandleKeyPress"
+                   placeholder="Search MeSH or keyword..." />
+            <button @onclick="OnSearch">Search</button>
+        </div>
+
+        <div class="sort-controls">
+            <label for="sortSelect">Sort by:</label>
+            <select id="sortSelect" @bind="SelectedSort">
+                <option value="recent">Most Recent</option>
+                <option value="citations">Citation Count</option>
+            </select>
+        </div>
+    </div>
+
+    @if (!string.IsNullOrWhiteSpace(currentKeyword))
+    {
+        <p class="current-keyword">
+            Showing results for: <strong>@currentKeyword</strong>
+            <span class="source-hint">@currentKeywordSource</span>
+            <span class="result-count"> · Total results: @FilteredArticles.Count</span>
+        </p>
+    }
+
+    @if (FilteredArticles.Count == 0)
+    {
+        <p>No articles found.</p>
+    }
+    else
+    {
+        <div class="article-list">
+            @for (int i = 0; i < FilteredArticles.Count; i++)
+            {
+                var article = FilteredArticles[i];
+                <div class="article-card">
+                    <div class="article-number">@((i + 1).ToString())</div>
+                    <div class="article-content">
+                        <a class="article-title" href="@GetFigureLink(article.pmid)" target="_blank">@article.original_title</a>
+                        <p class="article-authors">@article.authors_text</p>
+                        <p class="article-citation">
+                            @article.citation_string
+                            @if (!string.IsNullOrWhiteSpace(article.doi_link))
+                            {
+                                <span> · <a href="@article.doi_link" target="_blank">@ExtractDoi(article.doi_link)</a></span>
+                            }
+                            <span class="citation-count @(article.citation_count > 0 ? "" : "dimmed")">
+                                · Citations: @article.citation_count
+                            </span>
+                        </p>
+                        <p class="article-abstract">@ShortenAbstract(article.@abstract)</p>
+                    </div>
+                </div>
+            }
+        </div>
+    }
+}
+
+@code {
+    private bool isLoading = true;
+    private bool hasLoaded = false;
+    private string searchInput = "";
+    private string currentKeyword = "";
+    private string currentKeywordSource = "";
+    private string selectedSort = "recent";
+
+    private Dictionary<string, List<int>> MeshToIDs = new();
+    private HashSet<int> matchedIDs = new();
+    private List<Article> FilteredArticles = new();
+
+    private string SelectedSort
+    {
+        get => selectedSort;
+        set { selectedSort = value; SortArticles(); }
+    }
+
+    public class CitationParsed
+    {
+        public string published_year { get; set; } = "0000";
+        public string published_month { get; set; } = "01";
+        public string published_day { get; set; } = "01";
+    }
+
+    public class Article
+    {
+        public int id { get; set; }
+        public string original_title { get; set; } = "";
+        public List<string> authors { get; set; } = new();
+        public string citation_string { get; set; } = "";
+        public string pmcid { get; set; } = "";
+        public string pmid { get; set; } = "";
+        public string @abstract { get; set; } = "";
+        public CitationParsed citation_parsed { get; set; } = new();
+        public string url { get; set; } = "";
+        public string doi_link { get; set; } = "";
+
+        [JsonPropertyName("citation_count")]
+        public string citation_count_raw { get; set; } = "";
+
+        [JsonIgnore]
+        public int citation_count => int.TryParse(citation_count_raw, out var val) ? val : 0;
+
+        public string authors_text { get; set; } = "";
+
+        public int sort_year => int.TryParse(citation_parsed.published_year, out var y) ? y : 0;
+        public int sort_month => ParseMonth(citation_parsed.published_month);
+        public int sort_day => int.TryParse(citation_parsed.published_day, out var d) ? d : 0;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender || hasLoaded) return;
+        hasLoaded = true;
+        await LoadFilteredArticles();
+    }
+
+    private async Task OnSearch()
+    {
+        isLoading = true;
+        await LoadFilteredArticles();
+    }
+
+    private async Task HandleKeyPress(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter")
+        {
+            await OnSearch();
+        }
+    }
+
+    private async Task LoadFilteredArticles()
+    {
+        try
+        {
+            var term = searchInput?.Trim().ToLowerInvariant();
+            currentKeyword = string.IsNullOrWhiteSpace(term) ? "" : term;
+
+            // Load MeSH mappings
+            var meshJson = await Http.GetStringAsync("data/Topic_MeSH_to_IDs.json");
+            var rawMap = JsonSerializer.Deserialize<Dictionary<string, List<int>>>(meshJson)!;
+            MeshToIDs = rawMap.ToDictionary(kv => kv.Key.ToLowerInvariant(), kv => kv.Value);
+
+            // Load articles
+            var metaJson = await Http.GetStringAsync("data/Space_Biology_Metadata.json");
+            var all = JsonSerializer.Deserialize<List<Article>>(metaJson);
+            if (all is null) return;
+
+            FilteredArticles.Clear();
+            matchedIDs.Clear();
+
+            if (!string.IsNullOrWhiteSpace(term))
+            {
+                if (MeshToIDs.TryGetValue(term, out var ids))
+                {
+                    matchedIDs = ids.ToHashSet();
+                    FilteredArticles = all.Where(a => matchedIDs.Contains(a.id)).ToList();
+                    currentKeywordSource = "🧠 from MeSH keyword";
+                }
+                else
+                {
+                    FilteredArticles = all
+                        .Where(a => a.original_title?.ToLowerInvariant().Contains(term) == true)
+                        .ToList();
+                    currentKeywordSource = "🔍 from Title";
+                }
+            }
+            else
+            {
+                var localTopics = await JS.InvokeAsync<string>("localStorage.getItem", "selectedTopics");
+                var terms = localTopics?
+                    .Split(',', StringSplitOptions.RemoveEmptyEntries)
+                    .Select(t => t.Trim().ToLowerInvariant())
+                    .ToList() ?? new();
+
+                matchedIDs = terms
+                    .Where(t => MeshToIDs.ContainsKey(t))
+                    .SelectMany(t => MeshToIDs[t])
+                    .ToHashSet();
+
+                FilteredArticles = all.Where(a => matchedIDs.Contains(a.id)).ToList();
+
+                currentKeyword = string.Join(", ", terms);
+                currentKeywordSource = "🎯 from recommended";
+            }
+
+            foreach (var article in FilteredArticles)
+            {
+                article.authors_text = article.authors != null ? string.Join(", ", article.authors) : "(unknown)";
+            }
+
+            SortArticles();
+        }
+        finally
+        {
+            isLoading = false;
+            StateHasChanged();
+        }
+    }
+
+    private void SortArticles()
+    {
+        if (selectedSort == "citations")
+        {
+            FilteredArticles = FilteredArticles
+                .OrderByDescending(a => a.citation_count > 0)
+                .ThenByDescending(a => a.citation_count)
+                .ThenBy(a => a.original_title)
+                .ToList();
+        }
+        else
+        {
+            FilteredArticles = FilteredArticles
+                .OrderByDescending(a => a.sort_year)
+                .ThenByDescending(a => a.sort_month)
+                .ThenByDescending(a => a.sort_day)
+                .ToList();
+        }
+    }
+
+    private string ShortenAbstract(string text)
+    {
+        var words = Regex.Matches(text ?? "", @"\b[\w'-]+\b")
+                         .Cast<Match>()
+                         .Take(50)
+                         .Select(m => m.Value);
+        return string.Join(" ", words) + "...";
+    }
+
+    private static int ParseMonth(string? month)
+    {
+        if (int.TryParse(month, out var num)) return num;
+        return month?.ToLowerInvariant() switch
+        {
+            "jan" => 1,
+            "feb" => 2,
+            "mar" => 3,
+            "apr" => 4,
+            "may" => 5,
+            "jun" => 6,
+            "jul" => 7,
+            "aug" => 8,
+            "sep" => 9,
+            "oct" => 10,
+            "nov" => 11,
+            "dec" => 12,
+            _ => 0
+        };
+    }
+
+    private string ExtractDoi(string doiLink)
+    {
+        if (string.IsNullOrWhiteSpace(doiLink)) return "";
+        var parts = doiLink.Split('/');
+        return parts.Length > 2 ? string.Join("/", parts.Skip(3)) : doiLink;
+    }
+
+    private string GetFigureLink(string pmid)
+    {
+        return string.IsNullOrWhiteSpace(pmid)
+            ? "#"
+            : $"https://pubmed.ncbi.nlm.nih.gov/{pmid}/#figures&gid=article-figures&pid=figure-1-uid-0";
+    }
+}
+

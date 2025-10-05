@@ -1,0 +1,138 @@
+﻿@page "/roles"
+@rendermode InteractiveWebAssembly
+@using BioNavigator_NASA_Hackathon.Client.Layout
+@inject IJSRuntime JS
+@inject NavigationManager Navigation
+@using System.Text.Json
+@layout AnimatedLayout
+
+<!-- Click anywhere outside the dropdown to close it -->
+<div class="roles-wrapper" @onclick="CloseMenu">
+    <!-- Logo -->
+    <div class="logo-container">
+        <a href="https://www.spaceappschallenge.org/2025/find-a-team/mrduck/?tab=details"
+           target="_blank" rel="noopener noreferrer" class="logo-link">🧬</a>
+    </div>
+
+    <!-- hero container centers content vertically -->
+    <div class="hero">
+        <!-- Headline -->
+        <h1 class="title">Select your<br />area of expertise</h1>
+
+        <!-- Dropdown & Button wrapper -->
+        <div class="selection-container" aria-describedby="roles-help">
+            <!-- Custom dropdown (replaces the native <select>) -->
+            <div class="dropdown2" @onclick:stopPropagation="true">
+                <button type="button" class="dropdown2-toggle" @onclick="ToggleMenu">
+                    @DisplayRole
+                    <span class="caret" aria-hidden="true">▾</span>
+                </button>
+
+                @if (menuOpen)
+                {
+                    <ul class="dropdown2-menu">
+                        @foreach (var role in roles)
+                        {
+                            <li class="dropdown2-item"
+                                @onclick="() => SelectRole(role)"
+                                tabindex="0">
+                                @role
+                            </li>
+                        }
+                    </ul>
+                }
+            </div>
+
+            <!-- Explore Button -->
+            <button class="cta-button"
+                    @onclick="SaveSelectedRole"
+                    disabled="@string.IsNullOrEmpty(selectedRole)">
+                Explore topics related to your field
+            </button>
+            <span id="roles-help" class="sr-only">Choose a role to unlock tailored topics.</span>
+        </div>
+    </div>
+</div>
+
+@code {
+    // Selected role (empty so the placeholder "Droplist" shows)
+    private string? selectedRole = "";
+
+    // Custom dropdown state
+    private bool menuOpen = false;
+    private string DisplayRole => string.IsNullOrEmpty(selectedRole) ? "Droplist" : selectedRole;
+
+    private void ToggleMenu() => menuOpen = !menuOpen;
+    private void CloseMenu() => menuOpen = false;
+
+    private void SelectRole(string role)
+    {
+        selectedRole = role;
+        menuOpen = false;
+    }
+
+    private List<string> roles = new()
+    {
+        "Space Biologist",
+        "Geneticist",
+        "Physiologist",
+        "Botanist",
+        "Immunologist",
+        "Neuroscientist",
+        "Microbiologist",
+        "Pharmacologist",
+        "Behavioral Scientist",
+        "Bioinformatician",
+        "Systems Biologist",
+        "Developmental Biologist",
+        "Aerospace Biomedical Engineer",
+        "Space Health Risk Analyst",
+        "Mission Architect",
+        "Astronaut Training Specialist",
+        "STEM Educator",
+        "AI Search Engineer"
+    };
+
+    private async Task SaveSelectedRole()
+    {
+        await JS.InvokeVoidAsync("console.log", $"[Debug] Button clicked. selectedRole = '{selectedRole}'");
+
+        if (!string.IsNullOrEmpty(selectedRole) && professionToMesh.TryGetValue(selectedRole, out var topics))
+        {
+            await JS.InvokeVoidAsync("console.log", $"[Debug] Found {topics.Count} topics for role: {selectedRole}");
+
+            await JS.InvokeVoidAsync("localStorage.setItem", "selectedRole", selectedRole);
+            var topicsJson = JsonSerializer.Serialize(topics);
+            await JS.InvokeVoidAsync("console.log", $"[Debug] Stored topics JSON: {topicsJson}");
+            await JS.InvokeVoidAsync("localStorage.setItem", "selectedTopics", topicsJson);
+
+            Navigation.NavigateTo("/topics");
+        }
+        else
+        {
+            await JS.InvokeVoidAsync("console.warn", "[Debug] Either selectedRole is null/empty or not found in dictionary.");
+        }
+    }
+
+    private Dictionary<string, List<string>> professionToMesh = new()
+    {
+        { "Space Biologist", new() { "Space Flight", "Weightlessness", "Astronauts", "Weightlessness Simulation", "Gravity", "Hypergravity", "Gravity Sensing" } },
+        { "Geneticist", new() { "Gene Expression Regulation", "Gene Expression Profiling", "Mutation", "Transcriptome", "RNA", "Genome", "DNA", "Gene Expression", "Metagenome", "DNA-Binding Proteins" } },
+        { "Physiologist", new() { "Hindlimb Suspension", "Bone and Bones", "Muscle", "Bone Density", "Energy Metabolism", "Bone Marrow", "Bone Resorption", "Secondary Metabolism", "Muscles", "Bone Marrow Cells" } },
+        { "Botanist", new() { "Arabidopsis", "Arabidopsis Proteins", "Plant Roots", "Plants", "Seedlings", "Plant Growth Regulators", "Plant Proteins", "Plant Leaves", "Photosynthesis", "Plant Epidermis" } },
+        { "Immunologist", new() { "Cytokines", "Inflammation", "Immunity", "Immune System", "Immune System Diseases", "Inflammation Mediators", "Plant Immunity" } },
+        { "Neuroscientist", new() { "Brain", "Neural Stem Cells", "Neurons", "Neurogenesis", "Blood-Brain Barrier", "Brain-Derived Neurotrophic Factor", "Neural Pathways", "Brain Neoplasms" } },
+        { "Microbiologist", new() { "Bacteria", "Microbiota", "Bacterial Proteins", "Biofilms", "Anti-Bacterial Agents", "Host Microbial Interactions", "Microbial Viability", "Microbial Sensitivity Tests", "Bacterial Typing Techniques", "Gammaproteobacteria" } },
+        { "Pharmacologist", new() { "Dose-Response Relationship", "Drug Resistance", "Drug Evaluation", "Drug Repositioning" } },
+        { "Behavioral Scientist", new() { "Circadian Rhythm", "Eating", "Behavior", "Sedentary Behavior" } },
+        { "Bioinformatician", new() { "Transcriptome", "Proteomics", "Genomics", "Metagenomics", "Epigenomics", "Metagenomics / standards" } },
+        { "Systems Biologist", new() { "Host-Pathogen Interactions", "Gene Regulatory Networks", "Host Microbial Interactions", "Metabolic Networks and Pathways", "Afferent Pathways", "Microbial Interactions", "Neural Pathways", "Protein Interaction Maps", "Hydrophobic and Hydrophilic Interactions", "Biosynthetic Pathways" } },
+        { "Developmental Biologist", new() { "Cell Differentiation", "Plant Growth Regulators", "Insulin-Like Growth Factor I", "Bone Development", "Transforming Growth Factor beta", "Embryonic Stem Cells", "Plant Development", "Growth Cones", "Embryoid Bodies", "Mouse Embryonic Stem Cells" } },
+        { "Aerospace Biomedical Engineer", new() { "Lab-On-A-Chip Devices", "Monitoring", "Biomedical Research", "Biomedical Engineering", "Environmental Monitoring" } },
+        { "Space Health Risk Analyst", new() { "Stress", "Oxidative Stress", "Endoplasmic Reticulum Stress", "Radiation Exposure", "Environmental Exposure", "Prenatal Exposure Delayed Effects", "Risk Factors", "Occupational Exposure" } },
+        { "Mission Architect", new() { "Space Flight", "Radiation Exposure", "Environmental Exposure", "Prenatal Exposure Delayed Effects", "Risk Factors", "Synaptic Transmission", "Occupational Exposure" } },
+        { "Astronaut Training Specialist", new() { "Astronauts", "Weightlessness Simulation", "Adaptation", "Space Simulation", "Molecular Dynamics Simulation", "Molecular Docking Simulation" } },
+        { "STEM Educator", new() { "Mesenchymal Stem Cells", "Meristem", "Ecological Systems", "Neural Stem Cells", "Machine Learning", "Immune System", "Stem Cells", "Embryonic Stem Cells", "Nervous System Diseases", "Central Nervous System" } },
+        { "AI Search Engineer", new() { "Semantics", "Biomedical Research", "Research Design" } }
+    };
+}
